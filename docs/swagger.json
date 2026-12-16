@@ -15,7 +15,6 @@
         },
         "version": "1.0"
     },
-    "host": "localhost:8082",
     "paths": {
         "/api/v1/email/bulk": {
             "post": {

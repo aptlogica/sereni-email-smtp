@@ -93,7 +93,6 @@ definitions:
     - email
     - otp
     type: object
-host: localhost:8082
 info:
   contact:
     email: support@swagger.io
