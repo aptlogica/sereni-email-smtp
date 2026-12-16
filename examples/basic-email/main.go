@@ -30,6 +30,8 @@ func main() {
 		cfg.FromEmail,
 		cfg.BulkBatchSize,
 	)
+	service.FromName = cfg.FromName
+	service.TLSMode = cfg.SMTPTLSMode
 
 	fmt.Printf("Using SMTP server: %s:%d\n", cfg.SMTPHost, cfg.SMTPPort)
 	fmt.Printf("From address: %s\n", cfg.FromEmail)

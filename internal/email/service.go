@@ -9,9 +9,10 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
-	"html"
 	"io"
+	"mime"
 	"mime/multipart"
+	"net"
 	"net/mail"
 	"net/smtp"
 	"net/textproto"
@@ -19,6 +20,15 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/aptlogica/sereni-email-smtp/internal/config"
+)
+
+const (
+	// smtpConnectTimeout covers connecting, the implicit TLS handshake and the server greeting.
+	smtpConnectTimeout = 30 * time.Second
+	// smtpSessionTimeout covers everything after that; it is long enough for large attachments.
+	smtpSessionTimeout = 5 * time.Minute
 )
 
 // headerInjectionPattern matches control characters that could be used for header injection
@@ -45,6 +55,37 @@ func sanitizeEmailAddress(input string) string {
 		return addr.Address
 	}
 	return addr.String()
+}
+
+// envelopeAddress returns the bare address for MAIL FROM and RCPT TO, which do
+// not accept a display name.
+func envelopeAddress(input string) string {
+	addr, err := mail.ParseAddress(input)
+	if err != nil {
+		return sanitizeHeader(input)
+	}
+	return addr.Address
+}
+
+// formatFromHeader combines the sender name and address for the From header.
+// Without a name, from is returned unchanged.
+func formatFromHeader(name, from string) string {
+	name = strings.TrimSpace(sanitizeHeader(name))
+	if name == "" {
+		return from
+	}
+	return (&mail.Address{Name: name, Address: envelopeAddress(from)}).String()
+}
+
+// encodeSubject encodes a non-ASCII subject as RFC 2047 encoded words, one per
+// line so that long subjects stay within the SMTP line limit. ASCII subjects
+// are returned unchanged.
+func encodeSubject(subject string) string {
+	encoded := mime.QEncoding.Encode("utf-8", subject)
+	if encoded == subject {
+		return subject
+	}
+	return strings.ReplaceAll(encoded, "?= =?", "?=\r\n =?")
 }
 
 // sanitizeBody removes null bytes and other control characters that could enable smuggling
@@ -116,6 +157,10 @@ type EmailService struct {
 	otpStore      map[string]OTPEntry
 	mutex         sync.RWMutex
 	BulkBatchSize int
+	// FromName is the sender name used when a request does not set one.
+	FromName string
+	// TLSMode is config.TLSModeStartTLS or config.TLSModeImplicit. Empty means STARTTLS.
+	TLSMode string
 	// TrustedDomainConfig for URL validation in templates
 	TrustedDomainConfig *TrustedDomainConfig
 	// SendEmailFunc, if set, will be used instead of the real SMTP send flow.
@@ -147,15 +192,53 @@ func NewEmailService(smtpHost string, smtpPort int, smtpUsername, smtpPassword, 
 		TrustedDomainConfig: DefaultTrustedDomainConfig(), // Use secure defaults
 	}
 
-	// Default Dial uses smtp.Dial
 	service.Dial = func(addr string) (SmtpClient, error) {
-		return smtp.Dial(addr)
+		return dialSMTP(addr, service.TLSMode == config.TLSModeImplicit, smtpConnectTimeout)
 	}
 
 	// Start cleanup goroutine for expired OTPs
 	go service.cleanupExpiredOTPs()
 
 	return service
+}
+
+// dialSMTP connects to the SMTP server and reads its greeting. With implicitTLS
+// the connection is encrypted from the first byte; otherwise the caller is
+// expected to upgrade it with STARTTLS.
+func dialSMTP(addr string, implicitTLS bool, connectTimeout time.Duration) (SmtpClient, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+
+	deadline := time.Now().Add(connectTimeout)
+	dialer := &net.Dialer{Deadline: deadline}
+	var conn net.Conn
+	if implicitTLS {
+		conn, err = tls.DialWithDialer(dialer, "tcp", addr, &tls.Config{ServerName: host})
+	} else {
+		conn, err = dialer.Dial("tcp", addr)
+	}
+	if err != nil {
+		return nil, err
+	}
+
+	// The dialer's deadline stops applying once connected, so set it again for
+	// the greeting: a server that never sends one would otherwise block forever.
+	if err := conn.SetDeadline(deadline); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	client, err := smtp.NewClient(conn, host)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	if err := conn.SetDeadline(time.Now().Add(smtpSessionTimeout)); err != nil {
+		client.Close()
+		return nil, err
+	}
+	return client, nil
 }
 
 // SetTrustedDomains configures the list of trusted domains for URL validation
@@ -169,18 +252,29 @@ func (es *EmailService) SetTrustedDomains(domains []string, allowHTTP bool) {
 	}
 }
 
+// SendEmail sends an email using the default sender name.
 func (es *EmailService) SendEmail(to []string, subject, body string, isHTML bool, attachments []Attachment) error {
+	return es.sendEmail("", to, subject, body, isHTML, attachments)
+}
+
+// sendEmail sends an email with fromName as the sender name, falling back to
+// es.FromName when it is blank.
+func (es *EmailService) sendEmail(fromName string, to []string, subject, body string, isHTML bool, attachments []Attachment) error {
 	// Sanitize inputs to prevent header injection - ALWAYS do this first
 	sanitizedTo, sanitizedSubject, sanitizedBody, sanitizedFrom, err := prepareSanitizedEmail(es.FromEmail, to, subject, body, isHTML)
 	if err != nil {
 		return err
 	}
 	sanitizedAttachments := sanitizeAttachments(attachments)
+	if strings.TrimSpace(fromName) == "" {
+		fromName = es.FromName
+	}
+	fromHeader := formatFromHeader(fromName, sanitizedFrom)
 
 	// SECURITY: fail closed if sanitization somehow left unsafe control characters
 	// in place. This is a hard gate immediately before the SMTP message is built,
 	// not just a best-effort cleanup, so no unsanitized content can reach the wire.
-	if err := verifySanitizedForSMTP(sanitizedFrom, sanitizedTo, sanitizedSubject, sanitizedBody, sanitizedAttachments); err != nil {
+	if err := verifySanitizedForSMTP(fromHeader, sanitizedTo, sanitizedSubject, sanitizedBody, sanitizedAttachments); err != nil {
 		return err
 	}
 
@@ -192,7 +286,7 @@ func (es *EmailService) SendEmail(to []string, subject, body string, isHTML bool
 	auth := smtp.PlainAuth("", es.SMTPUsername, es.SMTPPassword, es.SMTPHost)
 
 	// Set up the message
-	message, err := buildEmailMessage(isHTML, sanitizedFrom, sanitizedTo, sanitizedSubject, sanitizedBody, sanitizedAttachments)
+	message, err := buildEmailMessage(isHTML, fromHeader, sanitizedTo, sanitizedSubject, sanitizedBody, sanitizedAttachments)
 	if err != nil {
 		return err
 	}
@@ -205,12 +299,18 @@ func (es *EmailService) SendEmail(to []string, subject, body string, isHTML bool
 	}
 	defer conn.Close()
 
-	// TLS
-	if err = conn.StartTLS(&tls.Config{ServerName: es.SMTPHost}); err != nil {
-		return err
+	// With implicit TLS the connection is already encrypted
+	if es.TLSMode != config.TLSModeImplicit {
+		if err = conn.StartTLS(&tls.Config{ServerName: es.SMTPHost}); err != nil {
+			return err
+		}
 	}
 
-	return deliverViaSMTP(conn, auth, sanitizedFrom, sanitizedTo, message)
+	envelopeTo := make([]string, len(sanitizedTo))
+	for i, addr := range sanitizedTo {
+		envelopeTo[i] = envelopeAddress(addr)
+	}
+	return deliverViaSMTP(conn, auth, envelopeAddress(sanitizedFrom), envelopeTo, message)
 }
 
 // prepareSanitizedEmail sanitizes recipients, subject, body and the sender address,
@@ -223,14 +323,11 @@ func prepareSanitizedEmail(fromEmail string, to []string, subject, body string, 
 		sanitizedTo[i] = sanitizeEmailAddress(addr)
 	}
 
-	// Sanitize body based on rendering context.
-	// The message is ultimately written as raw SMTP content, so both HTML and
-	// plain-text bodies must be neutralized before assembly.
+	// Plain-text bodies are declared as text/plain, so they are not HTML-escaped:
+	// the reader would see the escape codes.
 	sanitizedBody = sanitizeBody(body)
 	if isHTML {
 		sanitizedBody = SanitizeHTMLContent(sanitizedBody)
-	} else {
-		sanitizedBody = html.EscapeString(sanitizedBody)
 	}
 
 	// Sanitize FromEmail before SMTP envelope usage
@@ -243,11 +340,11 @@ func prepareSanitizedEmail(fromEmail string, to []string, subject, body string, 
 }
 
 // buildEmailMessage constructs the raw SMTP message for either an HTML or
-// plain text email. With no attachments this is the original flat message
-// (unchanged, so every existing non-attachment send path - bulk, templates,
-// OTP - keeps its exact wire format); attachments switch to a MIME
+// plain text email. With no attachments this is a flat, single-part message
+// (used by bulk, templates and OTP); attachments switch to a MIME
 // multipart/mixed envelope built by buildMultipartEmailMessage.
 func buildEmailMessage(isHTML bool, from string, to []string, subject, body string, attachments []Attachment) (string, error) {
+	subject = encodeSubject(subject)
 	if len(attachments) == 0 {
 		return buildSimpleEmailMessage(isHTML, from, to, subject, body), nil
 	}
@@ -265,7 +362,7 @@ func buildSimpleEmailMessage(isHTML bool, from string, to []string, subject, bod
 		)
 	}
 	return fmt.Sprintf(
-		"From: %s\r\nTo: %s\r\nSubject: %s\r\n\r\n%s",
+		"From: %s\r\nTo: %s\r\nSubject: %s\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\n%s",
 		from,
 		Join(to, ", "),
 		subject,
@@ -353,11 +450,16 @@ func writeAttachmentPart(mw *multipart.Writer, att Attachment) error {
 	// characters (the injection risk), so only the quote itself is left to
 	// neutralize for well-formed output.
 	quotedFilename := strings.ReplaceAll(att.Filename, `"`, "'")
+	disposition := fmt.Sprintf(`attachment; filename="%s"`, quotedFilename)
+	if mime.QEncoding.Encode("utf-8", quotedFilename) != quotedFilename {
+		// Non-ASCII names need the RFC 2231 form: filename*=utf-8''...
+		disposition = mime.FormatMediaType("attachment", map[string]string{"filename": quotedFilename})
+	}
 
 	header := textproto.MIMEHeader{}
 	header.Set("Content-Type", contentType)
 	header.Set("Content-Transfer-Encoding", "base64")
-	header.Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, quotedFilename))
+	header.Set("Content-Disposition", disposition)
 
 	part, err := mw.CreatePart(header)
 	if err != nil {
@@ -551,7 +653,7 @@ func (es *EmailService) SendTransactionalEmail(request *EmailRequest) error {
 	sanitizedSubject := sanitizeHeader(subject)
 	sanitizedBody := sanitizeBody(body)
 
-	return es.SendEmail(request.To, sanitizedSubject, sanitizedBody, request.IsHTML, request.Attachments)
+	return es.sendEmail(request.FromName, request.To, sanitizedSubject, sanitizedBody, request.IsHTML, request.Attachments)
 }
 
 func (es *EmailService) cleanupExpiredOTPs() {

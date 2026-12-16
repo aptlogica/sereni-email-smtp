@@ -129,13 +129,16 @@ docker-run: ## Run Docker container with SMTP testing
 		-e SMTP_USERNAME=${SMTP_USERNAME} \
 		-e SMTP_PASSWORD=${SMTP_PASSWORD} \
 		-e FROM_EMAIL=${FROM_EMAIL} \
+		-e FROM_NAME \
+		-e SMTP_TLS_MODE \
+		-e EMAIL_API_KEY \
 		${BINARY_NAME}:latest
 
 # Start development environment
 dev-env: ## Start development environment with Docker Compose
 	@echo "${GREEN}Starting development environment...${NC}"
-	docker-compose up -d redis mailhog
-	@echo "${BLUE}Services starting. MailHog UI available at http://localhost:8025${NC}"
+	docker-compose up -d email-service
+	@echo "${BLUE}Email service starting at http://localhost:8080${NC}"
 
 # Stop development environment
 dev-env-stop: ## Stop development environment
@@ -145,8 +148,9 @@ dev-env-stop: ## Stop development environment
 # Send test email (requires running server)
 test-email: ## Send a test email
 	@echo "${GREEN}Sending test email...${NC}"
-	curl -X POST http://localhost:8080/send \
+	curl -X POST http://localhost:8080/api/v1/email/send \
 		-H "Content-Type: application/json" \
+		-H "X-API-Key: $$EMAIL_API_KEY" \
 		-d '{"to":["test@example.com"],"subject":"Test Email","body":"This is a test email from sereni-email-smtp"}'
 
 # Generate Swagger docs

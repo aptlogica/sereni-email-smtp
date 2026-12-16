@@ -6,10 +6,20 @@
 package config
 
 import (
+	"log"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/joho/godotenv"
+)
+
+// Supported SMTP_TLS_MODE values.
+const (
+	// TLSModeStartTLS connects in plain text and upgrades with STARTTLS (usually port 587).
+	TLSModeStartTLS = "starttls"
+	// TLSModeImplicit encrypts from the first byte (usually port 465).
+	TLSModeImplicit = "implicit"
 )
 
 type Config struct {
@@ -23,6 +33,12 @@ type Config struct {
 	FromEmail     string
 	RedisURL      string
 	BulkBatchSize int
+	// FromName is the default sender name; empty means none.
+	FromName string
+	// SMTPTLSMode is TLSModeStartTLS or TLSModeImplicit.
+	SMTPTLSMode string
+	// APIKey protects the email endpoints; empty leaves them open.
+	APIKey string
 }
 
 func LoadConfig() *Config {
@@ -40,8 +56,12 @@ func LoadConfig() *Config {
 		FromEmail:     GetEnv("FROM_EMAIL", ""),
 		RedisURL:      GetEnv("REDIS_URL", ""),
 		BulkBatchSize: GetEnvAsInt("BULK_BATCH_SIZE", 10),
+		FromName:      GetEnv("FROM_NAME", ""),
+		SMTPTLSMode:   strings.ToLower(strings.TrimSpace(GetEnv("SMTP_TLS_MODE", TLSModeStartTLS))),
+		APIKey:        strings.TrimSpace(GetEnv("EMAIL_API_KEY", "")),
 	}
 	validateSecrets(cfg)
+	validateTLSMode(cfg)
 	return cfg
 }
 
@@ -59,6 +79,19 @@ func validateSecrets(cfg *Config) {
 	}
 	if len(missing) > 0 {
 		panic("Missing required secrets: " + joinStrings(missing, ", "))
+	}
+}
+
+// validateTLSMode stops startup on an unknown mode rather than guessing one.
+func validateTLSMode(cfg *Config) {
+	switch cfg.SMTPTLSMode {
+	case TLSModeImplicit:
+	case TLSModeStartTLS:
+		if cfg.SMTPPort == 465 {
+			log.Printf("WARNING: SMTP_PORT is 465 but SMTP_TLS_MODE is %q. Port 465 usually needs SMTP_TLS_MODE=%s", TLSModeStartTLS, TLSModeImplicit)
+		}
+	default:
+		panic("Invalid SMTP_TLS_MODE " + strconv.Quote(cfg.SMTPTLSMode) + ": use " + TLSModeStartTLS + " or " + TLSModeImplicit)
 	}
 }
 

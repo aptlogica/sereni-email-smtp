@@ -127,6 +127,13 @@ SMTP_HOST=smtp.gmail.com
 SMTP_PORT=587
 SMTP_USERNAME=your-email@gmail.com
 SMTP_PASSWORD=your-app-password
+FROM_EMAIL=your-email@gmail.com
+# Optional: default sender name; a request can override it with "from_name"
+FROM_NAME=Sereni Support
+# starttls (default, usually port 587) or implicit (port 465)
+SMTP_TLS_MODE=starttls
+# Callers must send this value in the X-API-Key header
+EMAIL_API_KEY=choose-a-long-random-value
 REDIS_URL=redis://localhost:6379
 PORT=8080
 LOG_LEVEL=debug
@@ -198,6 +205,23 @@ This service includes comprehensive security protections against email-related v
 - **XSS Protection**: Automatic HTML escaping of user input to prevent cross-site scripting
 - **HTTPS Enforcement**: Option to require HTTPS for all email links
 - **Input Sanitization**: All email headers, subjects, and bodies are sanitized
+
+### API Key
+
+Set `EMAIL_API_KEY` to protect every endpoint under `/api/v1/email`. Callers then send the key in the `X-API-Key` header:
+
+```bash
+curl -X POST http://localhost:8082/api/v1/email/send \
+  -H "Content-Type: application/json" \
+  -H "X-API-Key: $EMAIL_API_KEY" \
+  -d '{"to":["user@example.com"],"subject":"Hello","body":"Hi","from_name":"Sereni Support"}'
+```
+
+A missing or wrong key returns 401 with `"code": "invalid_api_key"`. `/health` and `/swagger` stay open.
+
+If `EMAIL_API_KEY` is not set, calls are accepted without a key and the service logs a warning at startup. **A future release will require the key.** To turn it on without downtime, update every caller to send the header first, then set the key on the server and restart it.
+
+Keep the key on your servers. Do not put it in browser or mobile code.
 
 ### Secure Usage
 

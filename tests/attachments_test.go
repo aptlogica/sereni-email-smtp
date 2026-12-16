@@ -80,7 +80,7 @@ func TestSendEmail_WithoutAttachments_KeepsSimpleMessageFormat(t *testing.T) {
 	if strings.Contains(message, "multipart") {
 		t.Errorf("expected the original flat message format with no attachments, got:\n%s", message)
 	}
-	if !strings.HasPrefix(message, "From: from@test.com\r\nTo: test@example.com\r\nSubject: Subject\r\n\r\nBody") {
+	if !strings.HasPrefix(message, "From: from@test.com\r\nTo: test@example.com\r\nSubject: Subject\r\nMIME-Version: 1.0\r\nContent-Type: text/plain; charset=UTF-8\r\n\r\nBody") {
 		t.Errorf("unexpected message format:\n%s", message)
 	}
 }

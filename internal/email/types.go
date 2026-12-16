@@ -13,6 +13,8 @@ type EmailRequest struct {
 	Template     string                 `json:"template"`
 	TemplateData map[string]interface{} `json:"template_data"`
 	Attachments  []Attachment           `json:"attachments,omitempty"`
+	// FromName is the sender name shown to the recipient. Defaults to FROM_NAME.
+	FromName string `json:"from_name,omitempty"`
 }
 
 // Attachment is one file attached to a transactional email. Content travels

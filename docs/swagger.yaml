@@ -1,4 +1,16 @@
 definitions:
+  email.Attachment:
+    properties:
+      content_base64:
+        type: string
+      content_type:
+        type: string
+      filename:
+        type: string
+    required:
+    - content_base64
+    - filename
+    type: object
   email.BulkEmailRequest:
     properties:
       body:
@@ -23,7 +35,15 @@ definitions:
     type: object
   email.EmailRequest:
     properties:
+      attachments:
+        items:
+          $ref: '#/definitions/email.Attachment'
+        type: array
       body:
+        type: string
+      from_name:
+        description: FromName is the sender name shown to the recipient. Defaults
+          to FROM_NAME.
         type: string
       is_html:
         type: boolean
@@ -87,6 +107,45 @@ info:
   title: Serenibase Email Service API
   version: "1.0"
 paths:
+  /api/v1/email/bulk:
+    post:
+      consumes:
+      - application/json
+      description: Send emails to multiple recipients
+      parameters:
+      - description: Bulk Email Request
+        in: body
+        name: request
+        required: true
+        schema:
+          $ref: '#/definitions/email.BulkEmailRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            $ref: '#/definitions/email.EmailResponse'
+        "400":
+          description: Bad Request
+          schema:
+            additionalProperties: true
+            type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
+        "500":
+          description: Internal Server Error
+          schema:
+            additionalProperties: true
+            type: object
+      security:
+      - ApiKeyAuth: []
+      summary: Send bulk emails
+      tags:
+      - email
   /api/v1/email/otp/generate:
     post:
       consumes:
@@ -112,11 +171,18 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
         "500":
           description: Internal Server Error
           schema:
             additionalProperties: true
             type: object
+      security:
+      - ApiKeyAuth: []
       summary: Generate and send OTP
       tags:
       - otp
@@ -150,6 +216,8 @@ paths:
           schema:
             additionalProperties: true
             type: object
+      security:
+      - ApiKeyAuth: []
       summary: Verify OTP
       tags:
       - otp
@@ -178,44 +246,19 @@ paths:
           schema:
             additionalProperties: true
             type: object
+        "401":
+          description: Unauthorized
+          schema:
+            additionalProperties: true
+            type: object
         "500":
           description: Internal Server Error
           schema:
             additionalProperties: true
             type: object
+      security:
+      - ApiKeyAuth: []
       summary: Send a transactional email
-      tags:
-      - email
-  /api/v1/email/send-bulk:
-    post:
-      consumes:
-      - application/json
-      description: Send emails to multiple recipients
-      parameters:
-      - description: Bulk Email Request
-        in: body
-        name: request
-        required: true
-        schema:
-          $ref: '#/definitions/email.BulkEmailRequest'
-      produces:
-      - application/json
-      responses:
-        "200":
-          description: OK
-          schema:
-            $ref: '#/definitions/email.EmailResponse'
-        "400":
-          description: Bad Request
-          schema:
-            additionalProperties: true
-            type: object
-        "500":
-          description: Internal Server Error
-          schema:
-            additionalProperties: true
-            type: object
-      summary: Send bulk emails
       tags:
       - email
   /health:
@@ -233,4 +276,9 @@ paths:
       summary: Health Check
       tags:
       - health
+securityDefinitions:
+  ApiKeyAuth:
+    in: header
+    name: X-API-Key
+    type: apiKey
 swagger: "2.0"

@@ -46,6 +46,10 @@ import (
 // @license.name Apache 2.0
 // @license.url http://www.apache.org/licenses/LICENSE-2.0.html
 
+// @securityDefinitions.apikey ApiKeyAuth
+// @in header
+// @name X-API-Key
+
 func main() {
 	cfg := config.LoadConfig() // validateSecrets is called inside LoadConfig
 
@@ -58,6 +62,8 @@ func main() {
 		cfg.FromEmail,
 		cfg.BulkBatchSize,
 	)
+	emailService.FromName = cfg.FromName
+	emailService.TLSMode = cfg.SMTPTLSMode
 
 	// Initialize handlers
 	emailHandler := handlers.NewEmailHandler(emailService)
@@ -75,7 +81,10 @@ func main() {
 	r.GET("/swagger/*any", ginSwagger.WrapHandler(swaggerFiles.Handler))
 
 	// Email endpoints
-	emailGroup := r.Group("/api/v1/email")
+	if cfg.APIKey == "" {
+		log.Print("WARNING: EMAIL_API_KEY is not set, so anyone who can reach this service can send email. A future release will require it")
+	}
+	emailGroup := r.Group("/api/v1/email", middleware.APIKeyMiddleware(cfg.APIKey))
 	{
 		emailGroup.POST("/send", emailHandler.SendEmail)
 		emailGroup.POST("/bulk", emailHandler.SendBulkEmail)

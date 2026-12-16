@@ -6,9 +6,11 @@ info:
 servers:
   - url: http://localhost:8080
 paths:
-  /send:
+  /api/v1/email/send:
     post:
       summary: Send an email
+      security:
+        - ApiKeyAuth: []
       requestBody:
         required: true
         content:
@@ -20,9 +22,16 @@ paths:
           description: Email sent successfully
         '400':
           description: Invalid request
+        '401':
+          description: Invalid or missing API key
         '500':
           description: Internal server error
 components:
+  securitySchemes:
+    ApiKeyAuth:
+      type: apiKey
+      in: header
+      name: X-API-Key
   schemas:
     SendEmailRequest:
       type: object
@@ -35,8 +44,11 @@ components:
           type: string
         body:
           type: string
-        isHTML:
+        is_html:
           type: boolean
+        from_name:
+          type: string
+          description: Sender name shown to the recipient. Defaults to FROM_NAME.
       required:
         - to
         - subject

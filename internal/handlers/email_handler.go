@@ -39,7 +39,9 @@ func NewEmailHandler(service *email.EmailService) *EmailHandler {
 // @Param request body email.EmailRequest true "Email Request"
 // @Success 200 {object} map[string]interface{}
 // @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security ApiKeyAuth
 // @Router /api/v1/email/send [post]
 func (h *EmailHandler) SendEmail(c *gin.Context) {
 	var req email.EmailRequest
@@ -51,6 +53,7 @@ func (h *EmailHandler) SendEmail(c *gin.Context) {
 		req.To[i] = stripCRLF(to)
 	}
 	req.Subject = stripCRLF(req.Subject)
+	req.FromName = stripCRLF(req.FromName)
 	req.Body = strings.TrimSpace(req.Body)
 
 	if !email.IsValidEmailList(req.To) {
@@ -81,8 +84,10 @@ func (h *EmailHandler) SendEmail(c *gin.Context) {
 // @Param request body email.BulkEmailRequest true "Bulk Email Request"
 // @Success 200 {object} email.EmailResponse
 // @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
-// @Router /api/v1/email/send-bulk [post]
+// @Security ApiKeyAuth
+// @Router /api/v1/email/bulk [post]
 func (h *EmailHandler) SendBulkEmail(c *gin.Context) {
 	var req email.BulkEmailRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -126,7 +131,9 @@ func (h *EmailHandler) SendBulkEmail(c *gin.Context) {
 // @Param request body email.OTPRequest true "OTP Request"
 // @Success 200 {object} map[string]interface{}
 // @Failure 400 {object} map[string]interface{}
+// @Failure 401 {object} map[string]interface{}
 // @Failure 500 {object} map[string]interface{}
+// @Security ApiKeyAuth
 // @Router /api/v1/email/otp/generate [post]
 func (h *EmailHandler) GenerateOTP(c *gin.Context) {
 	var req email.OTPRequest
@@ -165,6 +172,7 @@ func (h *EmailHandler) GenerateOTP(c *gin.Context) {
 // @Success 200 {object} map[string]interface{}
 // @Failure 400 {object} map[string]interface{}
 // @Failure 401 {object} map[string]interface{}
+// @Security ApiKeyAuth
 // @Router /api/v1/email/otp/verify [post]
 func (h *EmailHandler) VerifyOTP(c *gin.Context) {
 	var req email.OTPVerificationRequest
